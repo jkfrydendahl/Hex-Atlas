@@ -271,7 +271,7 @@ export class MapView {
     }
 
     if (grid.locked) {
-      ctx.fillStyle = '#202b30'
+      ctx.fillStyle = '#c7ae8d'
       ctx.fillRect(0, 0, width, height)
       if (this.revealed.size) {
         const revealedPath = new Path2D()
@@ -299,8 +299,8 @@ export class MapView {
           if (point.x >= left && point.x <= right && point.y >= top && point.y <= bottom) addHex(path, point, grid)
         }
       }
-      ctx.lineWidth = 0.9 / camera.scale
-      ctx.strokeStyle = grid.locked ? 'rgba(131,156,158,.22)' : 'rgba(22,25,24,.36)'
+      ctx.lineWidth = 1.2 / camera.scale
+      ctx.strokeStyle = grid.locked ? 'rgba(54,37,24,.66)' : 'rgba(22,25,24,.36)'
       ctx.stroke(path)
     }
 
@@ -309,7 +309,7 @@ export class MapView {
       addHex(outline, center(parseHex(this.hover), grid), grid)
       ctx.fillStyle = 'rgba(244,208,129,.20)'
       ctx.fill(outline)
-      ctx.strokeStyle = '#f3d795'
+      ctx.strokeStyle = this.revealed.has(this.hover) ? '#f3d795' : '#553a25'
       ctx.lineWidth = 1.5 / camera.scale
       ctx.stroke(outline)
     }
