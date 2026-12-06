@@ -21,6 +21,9 @@ const imageInput = element<HTMLInputElement>('image-file')
 const backupInput = element<HTMLInputElement>('backup-file')
 const fields = element<HTMLFieldSetElement>('grid')
 const size = element<HTMLInputElement>('size')
+const exactSize = element<HTMLInputElement>('exact-size')
+const sizeDown = element<HTMLButtonElement>('size-down')
+const sizeUp = element<HTMLButtonElement>('size-up')
 const orientation = element<HTMLSelectElement>('orientation')
 const offsetX = element<HTMLInputElement>('offset-x')
 const offsetY = element<HTMLInputElement>('offset-y')
@@ -144,6 +147,11 @@ function renderFiles() {
   backupButton.disabled = busy || !state
 }
 
+function updateSizeButtons() {
+  sizeDown.disabled = size.valueAsNumber <= Number(size.min)
+  sizeUp.disabled = size.valueAsNumber >= Number(size.max)
+}
+
 function render() {
   renderFiles()
   renderTools()
@@ -159,10 +167,11 @@ function render() {
   element('grid-locked').hidden = !grid.locked
   element('locked-summary').textContent = `${grid.width} px · ${grid.orientation === 'flat' ? 'Flat top' : 'Pointed top'}`
   element('hex-count').textContent = `${state.revealed.length.toLocaleString()} revealed`
-  size.max = String(Math.max(28, Math.round(image.naturalWidth / 2), grid.width))
-  size.min = String(Math.min(14, grid.width))
+  size.max = exactSize.max = String(Math.max(28, Math.round(image.naturalWidth / 2), grid.width))
+  size.min = exactSize.min = String(Math.min(14, grid.width))
   size.value = String(grid.width)
-  element('size-output').textContent = `${grid.width} px`
+  exactSize.value = size.value
+  updateSizeButtons()
   orientation.value = grid.orientation
   offsetX.value = String(grid.x)
   offsetY.value = String(grid.y)
@@ -312,15 +321,43 @@ function gridInputs() {
   }
 }
 
-size.oninput = () => {
+function previewGridSize() {
   const grid = gridInputs()
   if (!state || !image || !grid) return
-  element('size-output').textContent = `${grid.width} px`
+  updateSizeButtons()
   view.update({ ...state, grid }, image)
 }
-fields.onchange = () => {
+
+function saveGridInputs() {
   const grid = gridInputs()
   if (state && grid) commit({ ...state, grid })
+}
+
+size.oninput = () => {
+  exactSize.value = size.value
+  previewGridSize()
+}
+exactSize.oninput = () => {
+  if (!exactSize.validity.valid || !Number.isFinite(exactSize.valueAsNumber)) return
+  size.value = exactSize.value
+  previewGridSize()
+}
+exactSize.onkeydown = event => {
+  if (event.key === 'Enter') exactSize.blur()
+}
+fields.onchange = event => {
+  if (event.target === exactSize && Number.isFinite(exactSize.valueAsNumber)) {
+    size.value = exactSize.value
+  }
+  saveGridInputs()
+}
+sizeDown.onclick = () => {
+  size.stepDown()
+  saveGridInputs()
+}
+sizeUp.onclick = () => {
+  size.stepUp()
+  saveGridInputs()
 }
 element('lock').onclick = () => {
   const grid = gridInputs()

@@ -15,7 +15,7 @@ Open the URL Vite prints. To check the production build locally, run `npm run bu
 
 ## At the table
 
-1. Open a map or try **The Alder Coast** sample. Adjust the hex width, orientation, and X/Y offset while the map is visible. Use the arrow keys on the width slider for single-pixel adjustments.
+1. Open a map or try **The Alder Coast** sample. Adjust the hex width, orientation, and X/Y offset while the map is visible. Drag the width slider, type a pixel value, or use **−** and **+** for single-pixel adjustments. The width field also responds to the up and down arrow keys.
 2. Select **Lock grid & explore** to cover the map. Tap with **Reveal** or **Hide** to toggle exploration deliberately. Drag to pan, pinch or scroll to zoom, and select **Fit** to see the whole map again.
 3. Choose **Mark** and tap a revealed hex to add an icon, name, and notes. Tap a marker or choose it in the location list to edit it. Hidden hexes conceal their markers until revealed again.
 4. Use **Undo** to reverse recent reveals, hides, or location edits. Export a backup before replacing the map or unlocking an explored grid.

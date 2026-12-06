@@ -57,8 +57,13 @@
       <section>
         <h2>Hex grid</h2>
         <fieldset id="grid" disabled>
-          <label for="size">Hex width <output id="size-output" for="size">—</output></label>
-          <input id="size" type="range" min="14" max="200" value="60">
+          <label for="exact-size">Hex width (px)</label>
+          <div class="size-stepper">
+            <button id="size-down" type="button" aria-label="Decrease hex width by one pixel">−</button>
+            <input id="exact-size" type="number" min="14" max="200" step="1" value="60">
+            <button id="size-up" type="button" aria-label="Increase hex width by one pixel">+</button>
+          </div>
+          <input id="size" type="range" min="14" max="200" value="60" aria-label="Hex width slider">
           <label for="orientation">Orientation</label>
           <select id="orientation"><option value="pointy">Pointed top</option><option value="flat">Flat top</option></select>
           <div class="offsets">
