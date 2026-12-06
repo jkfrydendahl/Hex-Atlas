@@ -1,8 +1,9 @@
 import { icons, type Campaign } from './campaign'
 import { addHex, center, hexBounds, hexKey, hitHex, parseHex, radius, type Point } from './hex'
 
-export type Tool = 'reveal' | 'hide' | 'marker' | 'pan'
+export type Tool = 'reveal' | 'hide' | 'marker' | 'pan' | 'grid'
 type Camera = Point & { scale: number }
+type GridDrag = { origin: Point; offset: Point; scale: number }
 const midpoint = (a: Point, b: Point) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
 
@@ -19,6 +20,7 @@ export class MapView {
   private frame = 0
   private pointers = new Map<number, Point>()
   private press?: Point
+  private gridDrag?: GridDrag
   private moved = false
   private hover?: string
   tool: Tool = 'reveal'
@@ -27,6 +29,7 @@ export class MapView {
     private canvas: HTMLCanvasElement,
     private onHex: (key: string) => void,
     private onMarker: (key: string) => void,
+    private onGridMove: (offset: Point, finished: boolean) => void,
   ) {
     this.ctx = canvas.getContext('2d')!
     new ResizeObserver(() => this.resize()).observe(canvas)
@@ -49,6 +52,7 @@ export class MapView {
     if (this.state?.revealed !== state.revealed) this.revealed = new Set(state.revealed)
     this.state = state
     if (this.image !== image) {
+      this.gridDrag = undefined
       this.image = image
       this.resize()
       this.fit()
@@ -132,7 +136,13 @@ export class MapView {
     if (!this.pointers.size) {
       this.press = point
       this.moved = event.button === 1
+      if (event.button === 0 && this.tool === 'grid' && this.state && !this.state.grid.locked) {
+        const { x, y } = this.state.grid
+        const origin = { x, y }
+        this.gridDrag = { origin, offset: origin, scale: this.camera.scale }
+      }
     } else {
+      this.finishGridDrag()
       this.moved = true
     }
     this.pointers.set(event.pointerId, point)
@@ -152,9 +162,13 @@ export class MapView {
           midpoint(previous, other), midpoint(point, other),
         )
       } else if (this.moved || (this.press && distance(this.press, point) > 7)) {
-        const start = this.moved ? previous : this.press!
-        this.camera.x += point.x - start.x
-        this.camera.y += point.y - start.y
+        if (this.gridDrag) {
+          this.moveGrid(point)
+        } else {
+          const start = this.moved ? previous : this.press!
+          this.camera.x += point.x - start.x
+          this.camera.y += point.y - start.y
+        }
         this.moved = true
       }
     } else if (this.state?.grid.locked && this.tool !== 'pan' && event.pointerType === 'mouse') {
@@ -167,6 +181,11 @@ export class MapView {
   private pointerEnd(event: PointerEvent, tapped: boolean) {
     if (!this.pointers.delete(event.pointerId)) return
     const point = this.local(event)
+    if (this.gridDrag) {
+      if (tapped && (this.moved || (this.press && distance(this.press, point) > 7))) this.moveGrid(point)
+      this.finishGridDrag()
+      return
+    }
     if (!tapped || this.moved || this.pointers.size || this.tool === 'pan' ||
         !this.state?.grid.locked || (this.press && distance(this.press, point) > 7)) return
     const position = this.world(point)
@@ -181,6 +200,26 @@ export class MapView {
       }
     }
     this.onHex(hexKey(hitHex(position, this.state.grid)))
+  }
+
+  private moveGrid(point: Point) {
+    const drag = this.gridDrag
+    if (!drag || !this.press) return
+    const offset = {
+      x: drag.origin.x + Math.round((point.x - this.press.x) / drag.scale),
+      y: drag.origin.y + Math.round((point.y - this.press.y) / drag.scale),
+    }
+    if (offset.x === drag.offset.x && offset.y === drag.offset.y) return
+    drag.offset = offset
+    this.onGridMove(offset, false)
+  }
+
+  private finishGridDrag() {
+    const drag = this.gridDrag
+    this.gridDrag = undefined
+    if (drag && (drag.offset.x !== drag.origin.x || drag.offset.y !== drag.origin.y)) {
+      this.onGridMove(drag.offset, true)
+    }
   }
 
   private markerPoint(key: string, state: Campaign): Point {

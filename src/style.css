@@ -70,7 +70,7 @@ p { color: var(--muted); line-height: 1.5; font-size: .88rem; }
   background: radial-gradient(ellipse at 48% 35%, #263435 0%, #171f21 75%);
 }
 .map-stage canvas { display: block; position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
-.map-stage[data-tool="pan"] canvas { cursor: grab; }
+.map-stage:is([data-tool="pan"], [data-tool="grid"]) canvas { cursor: grab; }
 .map-stage canvas:active { cursor: grabbing; }
 .welcome { display: grid; justify-items: center; text-align: center; gap: 14px; padding: 20px; }
 .welcome h2 { font-family: Georgia, serif; font-weight: 500; font-size: 2rem; }

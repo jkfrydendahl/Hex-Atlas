@@ -4,6 +4,7 @@ import {
   type Campaign, type Icon,
 } from './campaign'
 import { makeDemo } from './demo'
+import type { Point } from './hex'
 import { MapView, type Tool } from './map-view'
 
 function element<T extends HTMLElement>(id: string) {
@@ -48,7 +49,7 @@ let conflicted = false
 let busy = true
 let markerKey: string | undefined
 const history: Campaign[] = []
-const view = new MapView(canvas, useHex, openMarker)
+const view = new MapView(canvas, useHex, openMarker, moveGrid)
 
 function announce(message: string, error = false) {
   status.textContent = message
@@ -102,7 +103,9 @@ function setTool(tool: Tool) {
 function renderTools() {
   const locked = Boolean(state?.grid.locked)
   for (const button of toolButtons) {
-    button.disabled = !state || (!locked && button.dataset.tool !== 'pan')
+    const tool = button.dataset.tool
+    if (tool === 'grid') button.hidden = !state || locked
+    button.disabled = !state || (locked ? tool === 'grid' : tool !== 'pan' && tool !== 'grid')
     button.setAttribute('aria-pressed', String(button.dataset.tool === view.tool))
   }
   const hints: Record<Tool, string> = {
@@ -110,8 +113,11 @@ function renderTools() {
     hide: 'Tap a revealed hex to cover it. Drag to pan.',
     marker: 'Tap a revealed hex to add or edit a location.',
     pan: 'Drag to pan. Pinch or scroll to zoom.',
+    grid: 'Drag to move the grid. Pinch or scroll to zoom.',
   }
-  element('map-hint').textContent = state && !locked ? 'Align the grid, then lock it to begin exploring.' : hints[view.tool]
+  element('map-hint').textContent = state && !locked && view.tool !== 'grid'
+    ? 'Choose Move grid to align the hexes.'
+    : hints[view.tool]
 }
 
 function renderLocations(current: Campaign) {
@@ -319,6 +325,19 @@ function gridInputs() {
     x: offset(offsetX, state.grid.x),
     y: offset(offsetY, state.grid.y),
   }
+}
+
+function moveGrid(offset: Point, finished: boolean) {
+  if (!state || !image || state.grid.locked) return
+  offsetX.value = String(offset.x)
+  offsetY.value = String(offset.y)
+  const grid = gridInputs()
+  if (!grid) return
+  offsetX.value = String(grid.x)
+  offsetY.value = String(grid.y)
+  const next = { ...state, grid }
+  if (finished) commit(next)
+  else view.update(next, image)
 }
 
 function previewGridSize() {
