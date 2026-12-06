@@ -261,7 +261,7 @@ export class MapView {
         }
       }
       ctx.lineWidth = 0.9 / camera.scale
-      ctx.strokeStyle = grid.locked ? 'rgba(131,156,158,.38)' : 'rgba(22,25,24,.75)'
+      ctx.strokeStyle = grid.locked ? 'rgba(131,156,158,.22)' : 'rgba(22,25,24,.36)'
       ctx.stroke(path)
     }
 
