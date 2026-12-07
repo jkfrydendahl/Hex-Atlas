@@ -1,11 +1,21 @@
 import { icons, type Campaign } from './campaign'
-import { addHex, center, hexBounds, hexKey, hitHex, parseHex, radius, type Point } from './hex'
+import { addHex, center, hexBounds, hexKey, hitHex, parseHex, radius, type Grid, type Point } from './hex'
 
 export type Tool = 'reveal' | 'hide' | 'marker' | 'pan' | 'grid'
 type Camera = Point & { scale: number }
 type GridDrag = { origin: Point; offset: Point; scale: number }
+type MapBounds = { left: number; top: number; right: number; bottom: number }
+type CachedPath = { path: Path2D; bounds: MapBounds }
+type Overview = { source: ImageBitmap | HTMLCanvasElement; scale: number }
 const midpoint = (a: Point, b: Point) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
+
+function coversView(cached: MapBounds, view: MapBounds) {
+  return cached.left <= view.left && cached.top <= view.top &&
+    cached.right >= view.right && cached.bottom >= view.bottom &&
+    cached.right - cached.left <= 2 * (view.right - view.left) &&
+    cached.bottom - cached.top <= 2 * (view.bottom - view.top)
+}
 
 export class MapView {
   private ctx: CanvasRenderingContext2D
@@ -15,15 +25,17 @@ export class MapView {
   private height = 0
   private dpr = 1
   private image?: HTMLImageElement
+  private overview?: Overview
   private state?: Campaign
   private revealed = new Set<string>()
+  private paths: Partial<Record<'grid' | 'revealed', CachedPath>> = {}
   private frame = 0
   private pointers = new Map<number, Point>()
   private press?: Point
   private gridDrag?: GridDrag
   private moved = false
   private hover?: string
-  tool: Tool = 'reveal'
+  private activeTool: Tool = 'reveal'
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -39,6 +51,7 @@ export class MapView {
     canvas.addEventListener('pointercancel', event => this.pointerEnd(event, false))
     canvas.addEventListener('lostpointercapture', event => this.pointerEnd(event, false))
     canvas.addEventListener('pointerleave', () => {
+      if (!this.hover) return
       this.hover = undefined
       this.invalidate()
     })
@@ -48,16 +61,76 @@ export class MapView {
     }, { passive: false })
   }
 
+  get tool() {
+    return this.activeTool
+  }
+
+  set tool(tool: Tool) {
+    if (this.activeTool === tool) return
+    this.activeTool = tool
+    this.hover = undefined
+    this.invalidate()
+  }
+
   update(state: Campaign, image: HTMLImageElement) {
-    if (this.state?.revealed !== state.revealed) this.revealed = new Set(state.revealed)
+    if (this.state?.revealed !== state.revealed) {
+      this.revealed = new Set(state.revealed)
+      delete this.paths.revealed
+    }
+    const previousGrid = this.state?.grid
+    const grid = state.grid
+    if (!previousGrid || previousGrid.width !== grid.width || previousGrid.orientation !== grid.orientation ||
+        previousGrid.x !== grid.x || previousGrid.y !== grid.y) {
+      this.paths = {}
+    }
     this.state = state
     if (this.image !== image) {
       this.gridDrag = undefined
+      this.paths = {}
+      if (typeof ImageBitmap !== 'undefined' && this.overview?.source instanceof ImageBitmap) this.overview.source.close()
+      this.overview = undefined
       this.image = image
       this.resize()
       this.fit()
+      void this.prepareOverview(image)
     }
     this.invalidate()
+  }
+
+  private async prepareOverview(image: HTMLImageElement) {
+    const { naturalWidth, naturalHeight } = image
+    const scale = Math.min(2560 / Math.max(naturalWidth, naturalHeight), Math.sqrt(4_000_000 / (naturalWidth * naturalHeight)))
+    if (scale >= 0.625) return
+    const width = Math.max(1, Math.round(naturalWidth * scale))
+    const height = Math.max(1, Math.round(naturalHeight * scale))
+    let bitmap: ImageBitmap | undefined
+    try {
+      if (typeof createImageBitmap === 'function') {
+        bitmap = await createImageBitmap(image, {
+          resizeWidth: width, resizeHeight: height, resizeQuality: 'medium',
+        }).catch(() => undefined)
+      }
+      if (this.image !== image) {
+        bitmap?.close()
+        return
+      }
+      if (bitmap?.width === width && bitmap.height === height) {
+        this.overview = { source: bitmap, scale }
+      } else {
+        bitmap?.close()
+        const preview = document.createElement('canvas')
+        preview.width = width
+        preview.height = height
+        const ctx = preview.getContext('2d')
+        if (!ctx) return
+        ctx.drawImage(image, 0, 0, width, height)
+        this.overview = { source: preview, scale }
+      }
+      this.invalidate()
+    } catch {
+      // The original artwork remains available if the browser cannot allocate an overview.
+      bitmap?.close()
+    }
   }
 
   private local(event: MouseEvent): Point {
@@ -152,6 +225,7 @@ export class MapView {
   private pointerMove(event: PointerEvent) {
     const point = this.local(event)
     const previous = this.pointers.get(event.pointerId)
+    const previousHover = this.hover
     this.hover = undefined
     if (previous) {
       const other = [...this.pointers.entries()].find(([id]) => id !== event.pointerId)?.[1]
@@ -175,7 +249,7 @@ export class MapView {
       const position = this.world(point)
       if (this.inImage(position)) this.hover = hexKey(hitHex(position, this.state.grid))
     }
-    this.invalidate()
+    if (previous || this.hover !== previousHover) this.invalidate()
   }
 
   private pointerEnd(event: PointerEvent, tapped: boolean) {
@@ -243,6 +317,40 @@ export class MapView {
     })
   }
 
+  private hexPath(kind: 'grid' | 'revealed', grid: Grid, view: MapBounds, width: number, height: number) {
+    const cached = this.paths[kind]
+    if (cached && coversView(cached.bounds, view)) return cached.path
+
+    // Keep a little extra geometry so small pans can reuse the same path.
+    const size = radius(grid)
+    const marginX = (view.right - view.left) / 4
+    const marginY = (view.bottom - view.top) / 4
+    const bounds = {
+      left: Math.max(-size, view.left - marginX),
+      right: Math.min(width + size, view.right + marginX),
+      top: Math.max(-size, view.top - marginY),
+      bottom: Math.min(height + size, view.bottom + marginY),
+    }
+    const path = new Path2D()
+    const add = (point: Point) => {
+      if (point.x >= bounds.left && point.x <= bounds.right && point.y >= bounds.top && point.y <= bounds.bottom) {
+        addHex(path, point, grid)
+      }
+    }
+    if (kind === 'revealed') {
+      for (const key of this.revealed) add(center(parseHex(key), grid))
+    } else {
+      const { minQ, maxQ, minR, maxR } = hexBounds(
+        { x: bounds.left, y: bounds.top }, { x: bounds.right, y: bounds.bottom }, grid,
+      )
+      for (let r = minR; r <= maxR; r += 1) {
+        for (let q = minQ; q <= maxQ; q += 1) add(center({ q, r }, grid))
+      }
+    }
+    this.paths[kind] = { path, bounds }
+    return path
+  }
+
   private draw() {
     const { ctx, image, state, camera, dpr } = this
     if (!image || !state) return
@@ -260,48 +368,36 @@ export class MapView {
     const size = radius(grid)
     const topLeft = this.world({ x: 0, y: 0 })
     const bottomRight = this.world({ x: this.width, y: this.height })
-    const left = Math.max(0, topLeft.x) - size
-    const top = Math.max(0, topLeft.y) - size
-    const right = Math.min(width, bottomRight.x) + size
-    const bottom = Math.min(height, bottomRight.y) + size
+    const visible = {
+      left: Math.max(0, topLeft.x) - size,
+      top: Math.max(0, topLeft.y) - size,
+      right: Math.min(width, bottomRight.x) + size,
+      bottom: Math.min(height, bottomRight.y) + size,
+    }
 
-    if (left > right || top > bottom) {
+    if (visible.left > visible.right || visible.top > visible.bottom) {
       ctx.restore()
       return
     }
 
+    const source = this.overview && camera.scale * dpr <= this.overview.scale ? this.overview.source : image
     if (grid.locked) {
       ctx.fillStyle = '#c7ae8d'
       ctx.fillRect(0, 0, width, height)
       if (this.revealed.size) {
-        const revealedPath = new Path2D()
-        for (const key of this.revealed) {
-          const point = center(parseHex(key), grid)
-          if (point.x >= left && point.x <= right && point.y >= top && point.y <= bottom) {
-            addHex(revealedPath, point, grid)
-          }
-        }
         ctx.save()
-        ctx.clip(revealedPath)
-        ctx.drawImage(image, 0, 0)
+        ctx.clip(this.hexPath('revealed', grid, visible, width, height))
+        ctx.drawImage(source, 0, 0, width, height)
         ctx.restore()
       }
     } else {
-      ctx.drawImage(image, 0, 0)
+      ctx.drawImage(source, 0, 0, width, height)
     }
 
     if (grid.width * camera.scale >= 9) {
-      const path = new Path2D()
-      const bounds = hexBounds({ x: left, y: top }, { x: right, y: bottom }, grid)
-      for (let r = bounds.minR; r <= bounds.maxR; r += 1) {
-        for (let q = bounds.minQ; q <= bounds.maxQ; q += 1) {
-          const point = center({ q, r }, grid)
-          if (point.x >= left && point.x <= right && point.y >= top && point.y <= bottom) addHex(path, point, grid)
-        }
-      }
       ctx.lineWidth = 1.2 / camera.scale
       ctx.strokeStyle = grid.locked ? 'rgba(54,37,24,.66)' : 'rgba(22,25,24,.36)'
-      ctx.stroke(path)
+      ctx.stroke(this.hexPath('grid', grid, visible, width, height))
     }
 
     if (this.hover && this.tool !== 'pan' && grid.locked) {
