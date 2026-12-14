@@ -31,9 +31,13 @@
           <button data-tool="marker" type="button" aria-pressed="false" disabled>Mark</button>
           <button data-tool="pan" type="button" aria-pressed="false" disabled>Pan</button>
           <button data-tool="grid" type="button" aria-pressed="false" hidden>Move grid</button>
+          <button data-tool="start" type="button" aria-pressed="false" hidden>Set start</button>
+          <button data-tool="party" type="button" aria-pressed="false" hidden>Party</button>
+          <button data-tool="measure" type="button" aria-pressed="false" hidden>Measure</button>
         </div>
         <div class="tools" aria-label="History and zoom" role="group">
           <button id="undo" type="button" disabled>Undo</button>
+          <button id="find-party" type="button" hidden>Find party</button>
           <button id="zoom-out" type="button" aria-label="Zoom out" disabled>−</button>
           <button id="zoom-in" type="button" aria-label="Zoom in" disabled>+</button>
           <button id="fit" type="button" disabled>Fit</button>
@@ -49,7 +53,7 @@
         </div>
       </div>
       <div class="map-footer">
-        <span id="map-hint">Drag to pan. Pinch or scroll to zoom.</span>
+        <span id="map-hint" role="status">Drag to pan. Pinch or scroll to zoom.</span>
         <span id="hex-count"></span>
       </div>
     </section>

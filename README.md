@@ -16,9 +16,10 @@ Open the URL Vite prints. To check the production build locally, run `npm run bu
 ## At the table
 
 1. Open a map or try **The Alder Coast** sample. Choose **Move grid** and drag the hexes over the map with a mouse or finger. Use the X/Y offsets for precise alignment or choose **Pan** to move around the map. Drag the width slider, type a pixel value, or use **−** and **+** for single-pixel adjustments.
-2. Select **Lock grid & explore** to cover the map. Tap with **Reveal** or **Hide** to toggle exploration deliberately. Drag to pan, pinch or scroll to zoom, and select **Fit** to see the whole map again.
-3. Choose **Mark** and tap a revealed hex to add an icon, name, and notes. Tap a marker or choose it in the location list to edit it. Hidden hexes conceal their markers until revealed again.
-4. Use **Undo** to reverse recent reveals, hides, or location edits. Export a backup before replacing the map or unlocking an explored grid.
+2. Choose **Set start** and tap the party's starting hex if you know it. **Lock grid & explore** covers the map and reveals the starting hex with the party pin.
+3. Use **Party** to tap a destination or drag the pin there. This reveals the destination if it is covered. Select **Find party** to recenter the map, or **Fit** to see the whole map again. **Reveal** and **Hide** let you adjust the fog directly. Move the party before hiding its current hex.
+4. Choose **Measure** and tap two hexes to count the shortest distance in hexes. Choose **Mark** and tap a revealed hex to add an icon, name, and notes.
+5. Use **Undo** to reverse recent reveals, hides, location edits, or party moves. A party move and any reveal it caused are undone together. Export a backup before replacing the map or unlocking an explored grid.
 
 The map image and campaign autosave to IndexedDB for the current browser and URL. Desktop and tablet have independent saves. Use **Export backup** and **Import backup** to transfer one map along with its fog state, grid settings, and notes.
 

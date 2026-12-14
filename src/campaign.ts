@@ -16,6 +16,7 @@ export type Campaign = {
   grid: Grid
   revealed: string[]
   markers: Record<string, Marker>
+  party?: string
 }
 export type Save = { state: Campaign; image: Blob; revision: string }
 export const maxImageBytes = 64 * 1024 * 1024
@@ -172,7 +173,11 @@ function campaign(value: unknown): Campaign {
   if (!locked && (value.revealed.length || Object.keys(markers).length)) {
     throw new Error('This backup contains exploration data for an unlocked grid.')
   }
-  return { name: value.name, grid: { width, x, y, orientation, locked }, revealed: [...new Set<string>(value.revealed)], markers }
+  const party = value.party
+  if (party !== undefined && (!validKey(party) || (locked && !value.revealed.includes(party)))) {
+    throw new Error('The party position in this backup is invalid.')
+  }
+  return { name: value.name, grid: { width, x, y, orientation, locked }, revealed: [...new Set<string>(value.revealed)], markers, party }
 }
 
 export async function importBackup(file: File) {

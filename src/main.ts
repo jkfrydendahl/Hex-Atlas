@@ -4,7 +4,7 @@ import {
   type Campaign, type Icon,
 } from './campaign'
 import { makeDemo } from './demo'
-import type { Point } from './hex'
+import { center, hexDistance, hexKey, hitHex, parseHex, type Grid, type Point } from './hex'
 import { MapView, type Tool } from './map-view'
 
 function element<T extends HTMLElement>(id: string) {
@@ -29,6 +29,8 @@ const orientation = element<HTMLSelectElement>('orientation')
 const offsetX = element<HTMLInputElement>('offset-x')
 const offsetY = element<HTMLInputElement>('offset-y')
 const undo = element<HTMLButtonElement>('undo')
+const findParty = element<HTMLButtonElement>('find-party')
+const mapHint = element('map-hint')
 const dialog = element<HTMLDialogElement>('marker-dialog')
 const markerForm = element<HTMLFormElement>('marker-form')
 const markerName = element<HTMLInputElement>('marker-name')
@@ -48,6 +50,7 @@ let pendingSaves = 0
 let conflicted = false
 let busy = true
 let markerKey: string | undefined
+let measurement: [first: string, last?: string] | undefined
 const history: Campaign[] = []
 const view = new MapView(canvas, useHex, openMarker, moveGrid)
 
@@ -95,6 +98,8 @@ function commit(next: Campaign, remember = false) {
 }
 
 function setTool(tool: Tool) {
+  measurement = undefined
+  view.setMeasurement()
   view.tool = tool
   stage.dataset.tool = tool
   renderTools()
@@ -104,20 +109,35 @@ function renderTools() {
   const locked = Boolean(state?.grid.locked)
   for (const button of toolButtons) {
     const tool = button.dataset.tool
-    if (tool === 'grid') button.hidden = !state || locked
-    button.disabled = !state || (locked ? tool === 'grid' : tool !== 'pan' && tool !== 'grid')
+    const setupTool = tool === 'grid' || tool === 'start'
+    if (setupTool) button.hidden = !state || locked
+    if (tool === 'party' || tool === 'measure') button.hidden = !locked
+    const available = tool === 'pan' || (locked ? !setupTool : setupTool)
+    button.disabled = !state || !available
     button.setAttribute('aria-pressed', String(button.dataset.tool === view.tool))
   }
+  findParty.hidden = !locked || !state?.party
   const hints: Record<Tool, string> = {
     reveal: 'Tap a hex to reveal it. Drag to pan.',
     hide: 'Tap a revealed hex to cover it. Drag to pan.',
     marker: 'Tap a revealed hex to add or edit a location.',
-    pan: 'Drag to pan. Pinch or scroll to zoom.',
+    pan: state && !locked ? 'Align the grid, then select Set start to place the party.' : 'Drag to pan. Pinch or scroll to zoom.',
     grid: 'Drag to move the grid. Pinch or scroll to zoom.',
+    start: state?.party ? 'Starting hex set. Tap another hex to change it, or tap the same hex to clear it.' :
+      'Tap the hex where the party starts.',
+    party: 'Tap a destination or drag the party pin. Moving into fog reveals the destination.',
+    measure: 'Tap two hexes to measure the distance between them.',
   }
-  element('map-hint').textContent = state && !locked && view.tool !== 'grid'
-    ? 'Choose Move grid to align the hexes.'
-    : hints[view.tool]
+  if (measurement) {
+    const [first, last] = measurement
+    if (last) {
+      const count = hexDistance(parseHex(first), parseHex(last))
+      hints.measure = `${count.toLocaleString()} ${count === 1 ? 'hex' : 'hexes'}. Tap another hex to start a new measurement.`
+    } else {
+      hints.measure = 'Tap the second hex.'
+    }
+  }
+  mapHint.textContent = hints[view.tool]
 }
 
 function renderLocations(current: Campaign) {
@@ -221,15 +241,28 @@ async function fileAction(action: () => Promise<void>) {
 }
 
 function useHex(key: string) {
-  if (!state?.grid.locked) return
+  if (!state) return
+  if (!state.grid.locked) {
+    if (view.tool === 'start') commit({ ...state, party: state.party === key ? undefined : key })
+    return
+  }
   const visible = state.revealed.includes(key)
-  if (view.tool === 'marker') {
+  if (view.tool === 'party') {
+    if (state.party === key) view.focus(key)
+    else commit({ ...state, party: key, revealed: visible ? state.revealed : [...state.revealed, key] }, true)
+  } else if (view.tool === 'measure') {
+    const first = measurement && measurement[1] === undefined ? measurement[0] : undefined
+    measurement = first ? [first, key] : [key]
+    view.setMeasurement(...measurement)
+    renderTools()
+  } else if (view.tool === 'marker') {
     if (visible) openMarker(key)
-    else element('map-hint').textContent = 'Reveal this hex before marking a location.'
+    else mapHint.textContent = 'Reveal this hex before marking a location.'
   } else if (view.tool === 'reveal' && !visible) {
     commit({ ...state, revealed: [...state.revealed, key] }, true)
   } else if (view.tool === 'hide' && visible) {
-    commit({ ...state, revealed: state.revealed.filter(hex => hex !== key) }, true)
+    if (state.party === key) mapHint.textContent = 'Move the party before covering this hex.'
+    else commit({ ...state, revealed: state.revealed.filter(hex => hex !== key) }, true)
   }
 }
 
@@ -307,6 +340,9 @@ toolButtons.forEach(button => {
 element('fit').onclick = () => view.fit()
 element('zoom-out').onclick = () => view.zoom(0.8)
 element('zoom-in').onclick = () => view.zoom(1.25)
+findParty.onclick = () => {
+  if (state?.party) view.focus(state.party)
+}
 undo.onclick = () => {
   const previous = history.pop()
   if (previous) commit(previous)
@@ -327,6 +363,18 @@ function gridInputs() {
   }
 }
 
+function alignGrid(current: Campaign, grid: Grid, artwork: HTMLImageElement): Campaign {
+  const previous = current.grid
+  if (!current.party || (previous.width === grid.width && previous.x === grid.x &&
+      previous.y === grid.y && previous.orientation === grid.orientation)) return { ...current, grid }
+  const point = center(parseHex(current.party), current.grid)
+  const start = {
+    x: Math.max(0, Math.min(artwork.naturalWidth - 0.001, point.x)),
+    y: Math.max(0, Math.min(artwork.naturalHeight - 0.001, point.y)),
+  }
+  return { ...current, grid, party: hexKey(hitHex(start, grid)) }
+}
+
 function moveGrid(offset: Point, finished: boolean) {
   if (!state || !image || state.grid.locked) return
   offsetX.value = String(offset.x)
@@ -335,7 +383,7 @@ function moveGrid(offset: Point, finished: boolean) {
   if (!grid) return
   offsetX.value = String(grid.x)
   offsetY.value = String(grid.y)
-  const next = { ...state, grid }
+  const next = alignGrid(state, grid, image)
   if (finished) commit(next)
   else view.update(next, image)
 }
@@ -344,12 +392,12 @@ function previewGridSize() {
   const grid = gridInputs()
   if (!state || !image || !grid) return
   updateSizeButtons()
-  view.update({ ...state, grid }, image)
+  view.update(alignGrid(state, grid, image), image)
 }
 
 function saveGridInputs() {
   const grid = gridInputs()
-  if (state && grid) commit({ ...state, grid })
+  if (state && image && grid) commit(alignGrid(state, grid, image))
 }
 
 size.oninput = () => {
@@ -380,8 +428,9 @@ sizeUp.onclick = () => {
 }
 element('lock').onclick = () => {
   const grid = gridInputs()
-  if (!state || !grid) return
-  commit({ ...state, grid: { ...grid, locked: true } })
+  if (!state || !image || !grid) return
+  const next = alignGrid(state, { ...grid, locked: true }, image)
+  commit({ ...next, revealed: next.party ? [next.party] : state.revealed })
   setTool('reveal')
 }
 element('adjust').onclick = () => {

@@ -1,7 +1,7 @@
 import { icons, type Campaign } from './campaign'
 import { addHex, center, hexBounds, hexKey, hitHex, parseHex, radius, type Grid, type Point } from './hex'
 
-export type Tool = 'reveal' | 'hide' | 'marker' | 'pan' | 'grid'
+export type Tool = 'reveal' | 'hide' | 'marker' | 'pan' | 'grid' | 'start' | 'party' | 'measure'
 type Camera = Point & { scale: number }
 type GridDrag = { origin: Point; offset: Point; scale: number }
 type MapBounds = { left: number; top: number; right: number; bottom: number }
@@ -33,6 +33,8 @@ export class MapView {
   private pointers = new Map<number, Point>()
   private press?: Point
   private gridDrag?: GridDrag
+  private draggingParty = false
+  private measurement?: [first: string, last?: string]
   private moved = false
   private hover?: string
   private activeTool: Tool = 'reveal'
@@ -69,6 +71,13 @@ export class MapView {
     if (this.activeTool === tool) return
     this.activeTool = tool
     this.hover = undefined
+    this.draggingParty = false
+    this.invalidate()
+  }
+
+  setMeasurement(first?: string, last?: string) {
+    if (!first && !this.measurement) return
+    this.measurement = first ? [first, last] : undefined
     this.invalidate()
   }
 
@@ -86,6 +95,8 @@ export class MapView {
     this.state = state
     if (this.image !== image) {
       this.gridDrag = undefined
+      this.draggingParty = false
+      this.hover = undefined
       this.paths = {}
       if (typeof ImageBitmap !== 'undefined' && this.overview?.source instanceof ImageBitmap) this.overview.source.close()
       this.overview = undefined
@@ -209,6 +220,10 @@ export class MapView {
     if (!this.pointers.size) {
       this.press = point
       this.moved = event.button === 1
+      if (event.button === 0 && this.tool === 'party' && this.state?.party) {
+        const pin = this.partyPoint(this.state.party, this.state)
+        this.draggingParty = distance(pin, this.world(point)) * this.camera.scale <= 16
+      }
       if (event.button === 0 && this.tool === 'grid' && this.state && !this.state.grid.locked) {
         const { x, y } = this.state.grid
         const origin = { x, y }
@@ -216,6 +231,8 @@ export class MapView {
       }
     } else {
       this.finishGridDrag()
+      if (this.draggingParty) this.invalidate()
+      this.draggingParty = false
       this.moved = true
     }
     this.pointers.set(event.pointerId, point)
@@ -238,6 +255,8 @@ export class MapView {
       } else if (this.moved || (this.press && distance(this.press, point) > 7)) {
         if (this.gridDrag) {
           this.moveGrid(point)
+        } else if (this.draggingParty) {
+          this.hover = this.hexAt(point)
         } else {
           const start = this.moved ? previous : this.press!
           this.camera.x += point.x - start.x
@@ -245,9 +264,8 @@ export class MapView {
         }
         this.moved = true
       }
-    } else if (this.state?.grid.locked && this.tool !== 'pan' && event.pointerType === 'mouse') {
-      const position = this.world(point)
-      if (this.inImage(position)) this.hover = hexKey(hitHex(position, this.state.grid))
+    } else if ((this.state?.grid.locked || this.tool === 'start') && this.tool !== 'pan' && event.pointerType === 'mouse') {
+      this.hover = this.hexAt(point)
     }
     if (previous || this.hover !== previousHover) this.invalidate()
   }
@@ -260,11 +278,20 @@ export class MapView {
       this.finishGridDrag()
       return
     }
+    if (this.draggingParty) {
+      this.draggingParty = false
+      this.hover = undefined
+      const key = this.hexAt(point)
+      if (tapped && key) this.onHex(key)
+      this.invalidate()
+      return
+    }
     if (!tapped || this.moved || this.pointers.size || this.tool === 'pan' ||
-        !this.state?.grid.locked || (this.press && distance(this.press, point) > 7)) return
+        !this.state || (this.press && distance(this.press, point) > 7)) return
+    if (!this.state.grid.locked && this.tool !== 'start') return
     const position = this.world(point)
     if (!this.inImage(position)) return
-    if (this.tool !== 'hide') {
+    if (this.tool === 'reveal' || this.tool === 'marker') {
       for (const key of Object.keys(this.state.markers)) {
         if (this.revealed.has(key) &&
             distance(this.markerPoint(key, this.state), position) * this.camera.scale <= this.markerSize(this.state)) {
@@ -274,6 +301,11 @@ export class MapView {
       }
     }
     this.onHex(hexKey(hitHex(position, this.state.grid)))
+  }
+
+  private hexAt(point: Point) {
+    const position = this.world(point)
+    return this.state && this.inImage(position) ? hexKey(hitHex(position, this.state.grid)) : undefined
   }
 
   private moveGrid(point: Point) {
@@ -307,6 +339,62 @@ export class MapView {
 
   private markerSize(state: Campaign) {
     return Math.max(5, Math.min(15, state.grid.width * this.camera.scale * 0.34))
+  }
+
+  private partyPoint(key: string, state: Campaign): Point {
+    const point = this.markerPoint(key, state)
+    if (state.markers[key] && this.revealed.has(key)) {
+      const gap = (this.markerSize(state) + 10) / this.camera.scale
+      point.y += point.y < gap ? gap : -gap
+    }
+    return point
+  }
+
+  private drawParty(key: string, state: Campaign) {
+    const { ctx } = this
+    const { x, y } = this.partyPoint(key, state)
+    const size = 10 / this.camera.scale
+    ctx.beginPath()
+    ctx.moveTo(x, y - size)
+    ctx.lineTo(x + size * 0.8, y)
+    ctx.lineTo(x, y + size)
+    ctx.lineTo(x - size * 0.8, y)
+    ctx.closePath()
+    ctx.fillStyle = '#17645d'
+    ctx.fill()
+    ctx.strokeStyle = '#fff2d6'
+    ctx.lineWidth = 2 / this.camera.scale
+    ctx.stroke()
+  }
+
+  private drawMeasurement(state: Campaign) {
+    if (this.tool !== 'measure' || !this.measurement) return
+    const [first, last] = this.measurement
+    const from = this.markerPoint(first, state)
+    const target = last ?? this.hover
+    const to = target ? this.markerPoint(target, state) : undefined
+    const { ctx } = this
+    const unit = 1 / this.camera.scale
+    if (to) {
+      ctx.beginPath()
+      ctx.moveTo(from.x, from.y)
+      ctx.lineTo(to.x, to.y)
+      ctx.lineWidth = 4 * unit
+      ctx.strokeStyle = '#fff2d6'
+      ctx.stroke()
+      ctx.lineWidth = 2 * unit
+      ctx.strokeStyle = '#17645d'
+      ctx.stroke()
+    }
+    for (const point of to ? [from, to] : [from]) {
+      ctx.beginPath()
+      ctx.arc(point.x, point.y, 4 * unit, 0, Math.PI * 2)
+      ctx.fillStyle = '#17645d'
+      ctx.fill()
+      ctx.lineWidth = 1.5 * unit
+      ctx.strokeStyle = '#fff2d6'
+      ctx.stroke()
+    }
   }
 
   private invalidate() {
@@ -400,12 +488,12 @@ export class MapView {
       ctx.stroke(this.hexPath('grid', grid, visible, width, height))
     }
 
-    if (this.hover && this.tool !== 'pan' && grid.locked) {
+    if (this.hover && this.tool !== 'pan' && (grid.locked || this.tool === 'start')) {
       const outline = new Path2D()
       addHex(outline, center(parseHex(this.hover), grid), grid)
       ctx.fillStyle = 'rgba(244,208,129,.20)'
       ctx.fill(outline)
-      ctx.strokeStyle = this.revealed.has(this.hover) ? '#f3d795' : '#553a25'
+      ctx.strokeStyle = !grid.locked || this.revealed.has(this.hover) ? '#f3d795' : '#553a25'
       ctx.lineWidth = 1.5 / camera.scale
       ctx.stroke(outline)
     }
@@ -427,6 +515,9 @@ export class MapView {
       ctx.font = `bold ${markerRadius * 1.2}px system-ui`
       ctx.fillText(icons[marker.icon][0], x, y)
     }
+    this.drawMeasurement(state)
+    const party = this.draggingParty ? this.hover ?? state.party : state.party
+    if (party) this.drawParty(party, state)
     ctx.restore()
   }
 }

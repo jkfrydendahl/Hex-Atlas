@@ -19,6 +19,12 @@ export function parseHex(key: string): Hex {
   return { q, r }
 }
 
+export function hexDistance(a: Hex, b: Hex): number {
+  const q = a.q - b.q
+  const r = a.r - b.r
+  return Math.max(Math.abs(q), Math.abs(r), Math.abs(q + r))
+}
+
 export function radius(grid: Grid): number {
   return grid.width / (grid.orientation === 'flat' ? 2 : root3)
 }
